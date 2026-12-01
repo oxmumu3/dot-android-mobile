@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer architectural hairline ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,54m-31.5,0a31.5,31.5 0,1 1,63 0a31.5,31.5 0,1 1,-63 0"
+        android:strokeWidth="0.6"
+        android:strokeColor="#C6BFB0" />
+    <!-- Main Xuan Black Ink Seal (#242320 -> #151413) -->
+    <path android:pathData="M54,54m-20.5,0a20.5,20.5 0,1 1,41 0a20.5,20.5 0,1 1,-41 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="54"
+                android:endY="74.5"
+                android:startX="54"
+                android:startY="33.5"
+                android:type="linear">
+                <item android:color="#FF242320" android:offset="0.0" />
+                <item android:color="#FF151413" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Inner warm Xuan paper Dot (#F2EFE6) -->
+    <path
+        android:fillColor="#F2EFE6"
+        android:pathData="M54,54m-4.2,0a4.2,4.2 0,1 1,8.4 0a4.2,4.2 0,1 1,-8.4 0" />
+    <!-- Flat 2.5pt Wisteria halo -->
+    <path
+        android:fillColor="#407E57C2"
+        android:pathData="M68,40m-3.0,0a3.0,3.0 0,1 1,6.0 0a3.0,3.0 0,1 1,-6.0 0" />
+    <!-- Upper-right 45deg Wisteria 4-stop micro-dot (r=1.8, smaller than half center hole) -->
+    <path android:pathData="M68,40m-1.8,0a1.8,1.8 0,1 1,3.6 0a1.8,1.8 0,1 1,-3.6 0">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:centerX="68"
+                android:centerY="40"
+                android:type="sweep">
+                <item android:color="#FF7E57C2" android:offset="0.0" />
+                <item android:color="#FFC46D9E" android:offset="0.26" />
+                <item android:color="#FFD99B52" android:offset="0.54" />
+                <item android:color="#FF5E54B8" android:offset="0.79" />
+                <item android:color="#FF7E57C2" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>
