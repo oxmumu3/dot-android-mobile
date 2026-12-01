@@ -20,7 +20,10 @@ import ai.finvo.dot.mobile.system.DotTodayAppWidgetProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -100,6 +103,12 @@ data class DotUiState(
     val selectedTab: DotMainTab = DotMainTab.TODAY,
     val snapshot: DotDashboardSnapshot = DotDashboardSnapshot.soloDefault(),
     val savedConnection: DotSavedConnection? = null,
+    val savedConnections: List<DotSavedConnection> = emptyList(),
+    val activeHostId: String? = null,
+    val autoFailoverEnabled: Boolean = true,
+    val hostStatuses: Map<String, DotHostLiveStatus> = emptyMap(),
+    val standbyApprovalAlert: DotHostLiveStatus? = null,
+    val superProductivityStatus: DotSuperProductivityStatus? = null,
     val activeBaseUrl: String? = null,
     val routeKind: DotRouteKind = DotRouteKind.SOLO,
     val isBusy: Boolean = false,
@@ -208,7 +217,8 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun loadInitialState(): DotUiState {
-        val conn = storage.loadConnection()
+        val multi = storage.loadMultiHostStore()
+        val conn = multi.activeConnection
         val cachedSnap = storage.loadSnapshot() ?: DotDashboardSnapshot.soloDefault()
         val fixedRhythm = cachedSnap.rhythm.copy(
             interruptLevel = cachedSnap.rhythm.interruptLevel ?: storage.localInterruptLevel
@@ -220,6 +230,9 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
             hasGrantedAIConsent = storage.hasGrantedAIConsent,
             snapshot = hydrated,
             savedConnection = conn,
+            savedConnections = multi.connections,
+            activeHostId = multi.activeHostId ?: conn?.stableHostId,
+            autoFailoverEnabled = multi.autoFailoverEnabled,
             routeKind = if (conn == null) DotRouteKind.SOLO else DotRouteKind.OFFLINE_QUEUE,
             offlineOutboxCount = storage.outbox.loadItems().size,
             phonePermissions = currentPhonePermissions(),
@@ -228,6 +241,185 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
             knowledgeDocCount = runCatching { knowledgeIndex.count() }.getOrDefault(0),
             vaultSecretSummaries = storage.loadVaultSecrets().map { it.summary() }
         )
+    }
+
+    private var standbyWatchdogJob: Job? = null
+
+    private fun persistMultiHost(payload: DotMultiHostStorePayload) {
+        storage.saveMultiHostStore(payload)
+        _uiState.update {
+            it.copy(
+                savedConnections = payload.connections,
+                activeHostId = payload.activeHostId,
+                autoFailoverEnabled = payload.autoFailoverEnabled,
+                savedConnection = payload.activeConnection
+            )
+        }
+    }
+
+    private fun upsertSavedConnection(connection: DotSavedConnection, makeActive: Boolean = false) {
+        val cur = _uiState.value
+        val updated = DotMultiHostStorePayload(
+            connections = cur.savedConnections,
+            activeHostId = cur.activeHostId,
+            autoFailoverEnabled = cur.autoFailoverEnabled
+        ).upsert(connection, makeActive = makeActive)
+        persistMultiHost(updated)
+    }
+
+    fun setAutoFailoverEnabled(enabled: Boolean) {
+        val cur = _uiState.value
+        persistMultiHost(
+            DotMultiHostStorePayload(
+                connections = cur.savedConnections,
+                activeHostId = cur.activeHostId,
+                autoFailoverEnabled = enabled
+            )
+        )
+    }
+
+    fun setPrimaryHost(hostId: String) {
+        val cur = _uiState.value
+        val updated = DotMultiHostStorePayload(
+            connections = cur.savedConnections,
+            activeHostId = cur.activeHostId,
+            autoFailoverEnabled = cur.autoFailoverEnabled
+        ).setPrimary(hostId)
+        persistMultiHost(updated)
+        updated.connections.firstOrNull()?.deviceName?.let { name ->
+            showStatusHint("已将「$name」设为首选主力电脑")
+        }
+    }
+
+    suspend fun switchActiveHost(hostId: String) {
+        val target = _uiState.value.savedConnections.firstOrNull { it.stableHostId == hostId } ?: return
+        if (_uiState.value.activeHostId == hostId &&
+            (_uiState.value.routeKind == DotRouteKind.LAN || _uiState.value.routeKind == DotRouteKind.REMOTE)
+        ) return
+        sseJob?.cancel()
+        val cur = _uiState.value
+        persistMultiHost(
+            DotMultiHostStorePayload(
+                connections = cur.savedConnections,
+                activeHostId = hostId,
+                autoFailoverEnabled = cur.autoFailoverEnabled
+            )
+        )
+        _uiState.update {
+            it.copy(
+                connectorLedger = null,
+                sessionDetails = emptyMap(),
+                sessionStreams = emptyMap(),
+                standbyApprovalAlert = if (it.standbyApprovalAlert?.hostId == hostId) null else it.standbyApprovalAlert
+            )
+        }
+        reconnectAndRefresh(usingConn = target, silent = false)
+        startStandbyHostWatchdogs()
+    }
+
+    fun removeHost(hostId: String) {
+        val cur = _uiState.value
+        val removingActive = cur.activeHostId == hostId || cur.savedConnection?.stableHostId == hostId
+        val updated = DotMultiHostStorePayload(
+            connections = cur.savedConnections,
+            activeHostId = cur.activeHostId,
+            autoFailoverEnabled = cur.autoFailoverEnabled
+        ).remove(hostId)
+        persistMultiHost(updated)
+        _uiState.update {
+            it.copy(
+                hostStatuses = it.hostStatuses - hostId,
+                standbyApprovalAlert = if (it.standbyApprovalAlert?.hostId == hostId) null else it.standbyApprovalAlert
+            )
+        }
+        if (updated.connections.isEmpty()) {
+            disconnectComputer()
+            return
+        }
+        if (removingActive) {
+            val next = updated.activeConnection
+            sseJob?.cancel()
+            if (next != null) {
+                viewModelScope.launch {
+                    reconnectAndRefresh(usingConn = next, silent = false)
+                    startStandbyHostWatchdogs()
+                }
+            }
+        } else {
+            startStandbyHostWatchdogs()
+        }
+    }
+
+    suspend fun refreshAllHostStatuses() {
+        val connections = _uiState.value.savedConnections
+        if (connections.isEmpty()) {
+            _uiState.update { it.copy(hostStatuses = emptyMap(), standbyApprovalAlert = null) }
+            return
+        }
+        val cellularOnly = isCellularOnlyNetwork()
+        val nsdList = _uiState.value.discoveredComputers
+        val activeId = _uiState.value.activeHostId ?: _uiState.value.savedConnection?.stableHostId
+        val probed = coroutineScope {
+            connections.map { conn ->
+                async {
+                    val fp = conn.stableHostId
+                    val lanUrls = if (cellularOnly) emptyList() else nsdList
+                        .filter { it.fingerprint == null || it.fingerprint == fp }
+                        .map { it.baseUrl }
+                    api.probeHostLiveStatus(conn, lanUrls, preferRemoteFirst = cellularOnly)
+                }
+            }.map { it.await() }
+        }
+        val map = _uiState.value.hostStatuses.toMutableMap()
+        probed.forEach { map[it.hostId] = it }
+        val alert = connections
+            .filter { it.stableHostId != activeId }
+            .mapNotNull { map[it.stableHostId] }
+            .firstOrNull { it.reachable && it.pendingApprovalCount > 0 }
+        _uiState.update { it.copy(hostStatuses = map, standbyApprovalAlert = alert) }
+    }
+
+    fun startStandbyHostWatchdogs() {
+        standbyWatchdogJob?.cancel()
+        if (_uiState.value.savedConnections.size <= 1) {
+            _uiState.update { it.copy(standbyApprovalAlert = null) }
+            return
+        }
+        standbyWatchdogJob = viewModelScope.launch {
+            while (isActive) {
+                runCatching { refreshAllHostStatuses() }
+                delay(25_000L)
+            }
+        }
+    }
+
+    suspend fun refreshSuperProductivityStatus(probe: Boolean = true) {
+        val base = _uiState.value.activeBaseUrl ?: return
+        val token = _uiState.value.savedConnection?.token ?: return
+        val res = runCatching { api.fetchSuperProductivityStatus(base, token, probe) }.getOrNull()
+        _uiState.update { it.copy(superProductivityStatus = res) }
+    }
+
+    suspend fun configureSuperProductivity(
+        spBaseUrl: String?,
+        spToken: String?,
+        enabled: Boolean? = true,
+        clear: Boolean = false
+    ): String {
+        val base = _uiState.value.activeBaseUrl ?: return "请先连上电脑后再配置 Super Productivity"
+        val token = _uiState.value.savedConnection?.token ?: return "请先连上电脑后再配置 Super Productivity"
+        return try {
+            val res = api.configureSuperProductivity(base, token, spBaseUrl, spToken, enabled, clear)
+            _uiState.update { it.copy(superProductivityStatus = res) }
+            refreshConnectors()
+            when {
+                clear -> "已清除 Super Productivity 配置"
+                res.reachable -> if (res.authRequired) "已连通接口，但需要填入 Access Token" else "Super Productivity 已连接就绪"
+                else -> res.probeError ?: "配置已保存，请确认电脑端 Super Productivity 已开启 Local REST API"
+            }
+        } catch (e: Exception) {
+            e.message ?: "Super Productivity 配置失败"
+        }
     }
 
     private fun currentPhonePermissions(): DotPhonePermissionsSnapshot = DotPhonePermissionsSnapshot(
@@ -459,17 +651,76 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
             val resolved = api.resolveReachableEndpoint(target, nsdCandidates, preferRemoteFirst = cellularOnly)
             if (myGen != reconnectGeneration) return
             if (resolved == null) {
+                val failedId = target.stableHostId
+                _uiState.update {
+                    it.copy(
+                        hostStatuses = it.hostStatuses + (failedId to DotHostLiveStatus(
+                            hostId = failedId,
+                            deviceName = target.deviceName,
+                            reachable = false,
+                            routeKind = DotRouteKind.OFFLINE_QUEUE,
+                            activeBaseUrl = null,
+                            lastCheckedAtEpochMs = System.currentTimeMillis()
+                        ))
+                    )
+                }
+                val cur = _uiState.value
+                if (usingConn == null && cur.autoFailoverEnabled && cur.savedConnections.size > 1) {
+                    val backups = cur.savedConnections.filter { it.stableHostId != failedId }
+                    for (backup in backups) {
+                        val bFp = backup.stableHostId
+                        val bNsd = if (cellularOnly) emptyList() else cur.discoveredComputers
+                            .filter { it.fingerprint == null || it.fingerprint == bFp }
+                            .map { it.baseUrl }
+                        val backupHit = api.resolveReachableEndpoint(backup, bNsd, preferRemoteFirst = cellularOnly)
+                        if (myGen != reconnectGeneration) return
+                        if (backupHit != null) {
+                            sseJob?.cancel()
+                            upsertSavedConnection(backupHit.healedConnection, makeActive = true)
+                            _uiState.update {
+                                it.copy(
+                                    activeBaseUrl = backupHit.baseUrl,
+                                    routeKind = backupHit.route,
+                                    hostStatuses = it.hostStatuses + (bFp to DotHostLiveStatus(
+                                        hostId = bFp,
+                                        deviceName = backupHit.healedConnection.deviceName,
+                                        reachable = true,
+                                        routeKind = backupHit.route,
+                                        activeBaseUrl = backupHit.baseUrl,
+                                        lastCheckedAtEpochMs = System.currentTimeMillis()
+                                    ))
+                                )
+                            }
+                            showStatusHint("「${target.deviceName}」当前离线，已自动切至「${backupHit.healedConnection.deviceName}」")
+                            runCatching { api.fetchBootstrap(backupHit.baseUrl, backupHit.healedConnection.token) }
+                                .getOrNull()?.snapshot?.let { applySnapshot(it) }
+                            refreshConnectors()
+                            startLiveEventStream(backupHit.baseUrl, backupHit.healedConnection.token)
+                            startStandbyHostWatchdogs()
+                            return
+                        }
+                    }
+                }
                 _uiState.update { it.copy(activeBaseUrl = null, routeKind = DotRouteKind.OFFLINE_QUEUE) }
+                startStandbyHostWatchdogs()
                 return
             }
-            storage.saveConnection(resolved.healedConnection)
+            upsertSavedConnection(resolved.healedConnection, makeActive = true)
             _uiState.update {
                 it.copy(
-                    savedConnection = resolved.healedConnection,
                     activeBaseUrl = resolved.baseUrl,
-                    routeKind = resolved.route
+                    routeKind = resolved.route,
+                    hostStatuses = it.hostStatuses + (resolved.healedConnection.stableHostId to DotHostLiveStatus(
+                        hostId = resolved.healedConnection.stableHostId,
+                        deviceName = resolved.healedConnection.deviceName,
+                        reachable = true,
+                        routeKind = resolved.route,
+                        activeBaseUrl = resolved.baseUrl,
+                        lastCheckedAtEpochMs = System.currentTimeMillis()
+                    ))
                 )
             }
+            startStandbyHostWatchdogs()
 
             // Flush offline queue first
             val pending = storage.outbox.loadItems()
@@ -681,8 +932,9 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
 
     fun disconnectComputer() {
         sseJob?.cancel()
+        standbyWatchdogJob?.cancel()
         nsdDiscovery.stopSearching()
-        storage.clearConnection()
+        storage.clearAllHosts()
         DotProactiveWorker.cancel(appContext)
         DotLiveGuardService.syncState(appContext, false)
         val solo = DotDashboardSnapshot.soloDefault()
@@ -690,6 +942,10 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
         _uiState.update {
             it.copy(
                 savedConnection = null,
+                savedConnections = emptyList(),
+                activeHostId = null,
+                hostStatuses = emptyMap(),
+                standbyApprovalAlert = null,
                 activeBaseUrl = null,
                 routeKind = DotRouteKind.SOLO,
                 snapshot = solo,
@@ -699,7 +955,7 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
             )
         }
         DotTodayAppWidgetProvider.updateAllWidgets(appContext)
-        showStatusHint("已断开电脑连接")
+        showStatusHint("已断开全部电脑连接")
     }
 
     suspend fun pairWithComputer(pin: String, explicitUrls: List<String> = emptyList()): Boolean {
@@ -710,10 +966,9 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
             val deviceName = listOfNotNull(Build.MANUFACTURER, Build.MODEL)
                 .joinToString(" ").trim().ifBlank { "Android" }
             val result = api.pair(pin = pin, candidateUrls = candidates, deviceName = deviceName)
-            storage.saveConnection(result.connection)
+            upsertSavedConnection(result.connection, makeActive = true)
             _uiState.update {
                 it.copy(
-                    savedConnection = result.connection,
                     activeBaseUrl = result.baseUrl,
                     routeKind = result.route
                 )
@@ -722,6 +977,7 @@ class DotStoreViewModel(application: Application) : AndroidViewModel(application
             DotProactiveWorker.schedule(appContext)
             if (storage.liveGuardEnabled) DotLiveGuardService.syncState(appContext, true)
             startLiveEventStream(result.baseUrl, result.connection.token)
+            startStandbyHostWatchdogs()
             viewModelScope.launch {
                 refreshConnectors()
                 syncAuthorizedCalendarSilentlyIfConnected()

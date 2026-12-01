@@ -130,6 +130,41 @@ class DotLocalStorage(context: Context) {
         prefs.edit().remove("dot.saved.connection").apply()
     }
 
+    fun loadMultiHostStore(): DotMultiHostStorePayload {
+        val raw = prefs.getString("dot.saved.connections.v1", null)
+        if (!raw.isNullOrBlank()) {
+            val decoded = runCatching { json.decodeFromString<DotMultiHostStorePayload>(raw) }.getOrNull()
+            if (decoded != null) return decoded
+        }
+        val legacy = loadConnection()
+        return if (legacy != null) {
+            DotMultiHostStorePayload(
+                connections = listOf(legacy),
+                activeHostId = legacy.stableHostId,
+                autoFailoverEnabled = true
+            )
+        } else {
+            DotMultiHostStorePayload()
+        }
+    }
+
+    fun saveMultiHostStore(payload: DotMultiHostStorePayload) {
+        prefs.edit().putString("dot.saved.connections.v1", json.encodeToString(payload)).apply()
+        val active = payload.activeConnection
+        if (active != null) {
+            saveConnection(active)
+        } else {
+            clearConnection()
+        }
+    }
+
+    fun clearAllHosts() {
+        prefs.edit()
+            .remove("dot.saved.connections.v1")
+            .remove("dot.saved.connection")
+            .apply()
+    }
+
     fun loadStandaloneEndpoint(): DotStandaloneEndpointConfig {
         val raw = prefs.getString("dot.standalone.endpoint", null) ?: return DotStandaloneEndpointConfig()
         return runCatching { json.decodeFromString<DotStandaloneEndpointConfig>(raw) }

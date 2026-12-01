@@ -187,6 +187,105 @@ fun ConnectSettingsScreen(
                     )
                 }
             }
+
+            if (uiState.savedConnections.isNotEmpty()) {
+                HorizontalDivider(color = palette.hairline)
+                val activeId = uiState.activeHostId ?: uiState.savedConnection?.stableHostId
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "多台电脑工作台（${uiState.savedConnections.size} 台已配对）",
+                            style = dotBodyStyle(size = 13.sp, color = palette.inkPrimary, weight = FontWeight.Medium)
+                        )
+                        Text(
+                            text = "多台后台同时守候在线，主力离线自动切备用机（如家里常开 Mac Mini）。",
+                            style = dotBodyStyle(size = 11.sp, color = palette.inkTertiary)
+                        )
+                    }
+                    DotSecondaryCapsule(
+                        title = "+ 配对新电脑",
+                        palette = palette,
+                        onClick = { store.replayOnboarding() }
+                    )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    uiState.savedConnections.forEachIndexed { idx, conn ->
+                        val hid = conn.stableHostId
+                        val isActive = hid == activeId
+                        val live = uiState.hostStatuses[hid]
+                        val online = live?.reachable ?: (isActive && !uiState.activeBaseUrl.isNullOrBlank())
+                        val pendingCount = live?.pendingApprovalCount ?: 0
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (isActive) palette.cardFront else palette.subtleFill)
+                                .border(
+                                    BorderStroke(1.dp, if (isActive) palette.borderStrong else palette.hairline),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DotPulseIndicator(state = if (online) "done" else "quiet", size = 6.dp, palette = palette)
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = buildString {
+                                        append(conn.deviceName)
+                                        if (idx == 0) append(" · 主力")
+                                        if (isActive) append(" · 当前")
+                                    },
+                                    style = dotBodyStyle(size = 12.5.sp, color = palette.inkPrimary, weight = FontWeight.Medium)
+                                )
+                                Text(
+                                    text = buildString {
+                                        append(if (online) (live?.routeKind?.label ?: "在线") else "离线或休眠")
+                                        if (pendingCount > 0) append(" · $pendingCount 待准奏")
+                                    },
+                                    style = dotBodyStyle(size = 11.sp, color = if (pendingCount > 0) palette.statusWait else palette.inkTertiary)
+                                )
+                            }
+                            if (!isActive) {
+                                DotLinkButton(
+                                    title = "切换",
+                                    palette = palette,
+                                    onClick = { scope.launch { store.switchActiveHost(hid) } }
+                                )
+                            }
+                            if (idx > 0) {
+                                DotLinkButton(
+                                    title = "设为主力",
+                                    palette = palette,
+                                    color = palette.inkSecondary,
+                                    onClick = { store.setPrimaryHost(hid) }
+                                )
+                            }
+                            DotLinkButton(
+                                title = "移除",
+                                palette = palette,
+                                color = palette.statusOverdue,
+                                onClick = { store.removeHost(hid) }
+                            )
+                        }
+                    }
+                }
+                if (uiState.savedConnections.size > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text("主力断线自动切备用电脑", style = dotBodyStyle(size = 13.sp, color = palette.inkPrimary, weight = FontWeight.Medium))
+                            Text("主力电脑合盖或离线时，优先无缝切到在线的备用电脑工作台", style = dotBodyStyle(size = 11.sp, color = palette.inkTertiary))
+                        }
+                        DotSwitchControl(
+                            checked = uiState.autoFailoverEnabled,
+                            onCheckedChange = { store.setAutoFailoverEnabled(it) },
+                            palette = palette,
+                            onText = "开启",
+                            offText = "关闭"
+                        )
+                    }
+                }
+            }
         }
 
         // 2. Rhythm & Proactive Controls
@@ -965,6 +1064,7 @@ fun ConnectSettingsScreen(
         }
 
         // 4. External Connectors Ledger
+        var showSuperProductivityDialog by remember { mutableStateOf(false) }
         val connectors = store.connectors()
         if (connectors.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -995,6 +1095,16 @@ fun ConnectSettingsScreen(
                                     Text(sub, style = dotBodyStyle(size = 11.5.sp, color = palette.inkTertiary), maxLines = 2)
                                 }
                             }
+                            if (item.id == "super_productivity" && !uiState.activeBaseUrl.isNullOrBlank()) {
+                                DotSecondaryCapsule(
+                                    title = if (item.connected) "配置" else "接入",
+                                    palette = palette,
+                                    onClick = {
+                                        showSuperProductivityDialog = true
+                                        scope.launch { store.refreshSuperProductivityStatus(probe = true) }
+                                    }
+                                )
+                            }
                             if (item.canToggle) {
                                 DotSwitchControl(
                                     checked = item.enabled,
@@ -1016,6 +1126,83 @@ fun ConnectSettingsScreen(
                     }
                 }
             }
+        }
+
+        if (showSuperProductivityDialog) {
+            val spStatus = uiState.superProductivityStatus
+            var spUrlInput by remember(showSuperProductivityDialog) {
+                mutableStateOf(spStatus?.config?.baseUrl ?: "http://127.0.0.1:3876")
+            }
+            var spTokenInput by remember(showSuperProductivityDialog) { mutableStateOf("") }
+            var spFeedback by remember(showSuperProductivityDialog) { mutableStateOf<String?>(null) }
+            var spBusy by remember(showSuperProductivityDialog) { mutableStateOf(false) }
+
+            AlertDialog(
+                onDismissRequest = { showSuperProductivityDialog = false },
+                containerColor = palette.card,
+                title = {
+                    Text(
+                        text = "Super Productivity",
+                        style = dotEditorialTextStyle(size = 18.sp, color = palette.inkPrimary)
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "在电脑端 Super Productivity → Settings → Misc 开启 Local REST API（默认 http://127.0.0.1:3876）。若版本需要 Access Token 请粘贴到下方，免令牌版本留空保存即可。",
+                            style = dotBodyStyle(size = 12.sp, color = palette.inkSecondary)
+                        )
+                        OutlinedTextField(
+                            value = spUrlInput,
+                            onValueChange = { spUrlInput = it },
+                            label = { Text("本机接口地址（仅 127.0.0.1 / localhost）") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = spTokenInput,
+                            onValueChange = { spTokenInput = it },
+                            label = { Text(if (spStatus?.config?.hasToken == true) "Access Token（留空保持不变）" else "Access Token（可选）") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        spStatus?.let { st ->
+                            Text(
+                                text = if (st.reachable) {
+                                    "本机 REST API 已连通" + (st.todayCount?.let { " · 今日任务 $it 项" } ?: "")
+                                } else {
+                                    st.error ?: "尚未检测到运行中的 Super Productivity"
+                                },
+                                style = dotBodyStyle(size = 11.5.sp, color = if (st.reachable) palette.statusDone else palette.inkTertiary)
+                            )
+                        }
+                        spFeedback?.let { msg ->
+                            Text(msg, style = dotBodyStyle(size = 12.sp, color = palette.inkPrimary))
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !spBusy,
+                        onClick = {
+                            spBusy = true
+                            scope.launch {
+                                val tokenArg = if (spTokenInput.isBlank() && spStatus?.config?.hasToken == true) null else spTokenInput
+                                spFeedback = store.configureSuperProductivity(spUrlInput, tokenArg, enabled = true)
+                                spBusy = false
+                            }
+                        }
+                    ) {
+                        Text(if (spBusy) "测试中…" else "保存并测试", style = dotBodyStyle(size = 13.sp, color = palette.inkPrimary, weight = FontWeight.SemiBold))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showSuperProductivityDialog = false }) {
+                        Text("关闭", style = dotBodyStyle(size = 13.sp, color = palette.inkSecondary))
+                    }
+                }
+            )
         }
 
         // 5. Collapsed Advanced Protection & Appearance Settings (Unshipping)

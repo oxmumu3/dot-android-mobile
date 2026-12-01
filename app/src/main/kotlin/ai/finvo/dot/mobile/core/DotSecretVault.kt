@@ -213,6 +213,20 @@ object DotVaultPresetCatalog {
             modelHint = "GET /project, GET /project/{id}/data (read); POST /task (write -> Sentinel)."
         ),
         DotVaultServicePreset(
+            id = "super_productivity_mcp",
+            title = "Super Productivity (SuperSync MCP)",
+            defaultAlias = "super_productivity",
+            kind = "mcp",
+            baseUrl = "",
+            allowedHosts = emptyList(),
+            authScheme = "bearer",
+            probeMethod = "MCP",
+            probePath = "",
+            tokenPlaceholder = "粘贴 SuperSync MCP 访问令牌（自定义填写你的 https://<server>/mcp 地址）",
+            setupHint = "电脑离线时也可通过 SuperSync MCP 直写收件箱任务；连电脑时优先走电脑端本机 Local REST API。",
+            modelHint = "Use vault_mcp_call with secret_ref=\"super_productivity\": list_tools then add/query tasks."
+        ),
+        DotVaultServicePreset(
             id = "linear",
             title = "Linear",
             defaultAlias = "linear",

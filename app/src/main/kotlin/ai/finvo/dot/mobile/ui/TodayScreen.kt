@@ -25,9 +25,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -107,14 +109,25 @@ fun TodayScreen(
                 uiState.routeKind == DotRouteKind.OFFLINE_QUEUE -> "wait"
                 else -> "quiet"
             }
+            val multiHost = uiState.savedConnections.size > 1
+            var showHostSwitcherDialog by remember { mutableStateOf(false) }
+            val activeHostName = uiState.savedConnection?.deviceName.orEmpty().ifBlank { snap.deviceName }
             val connLabel = when {
                 uiState.isReconnecting -> "正在与电脑对表…"
                 standalonePreferred || standaloneSolo -> "手机独立模式"
-                offlineTakeover -> "离线 · 手机接棒"
-                else -> uiState.routeKind.label
+                offlineTakeover -> if (multiHost) "离线 · 手机接棒 ▾" else "离线 · 手机接棒"
+                multiHost && activeHostName.isNotBlank() && (uiState.routeKind == DotRouteKind.LAN || uiState.routeKind == DotRouteKind.REMOTE) -> "$activeHostName ▾"
+                else -> if (multiHost) "${uiState.routeKind.label} ▾" else uiState.routeKind.label
             }
             Surface(
-                onClick = { scope.launch { store.reconnectAndRefresh(silent = false) } },
+                onClick = {
+                    if (multiHost) {
+                        showHostSwitcherDialog = true
+                        scope.launch { store.refreshAllHostStatuses() }
+                    } else {
+                        scope.launch { store.reconnectAndRefresh(silent = false) }
+                    }
+                },
                 shape = CircleShape,
                 color = palette.subtleFill
             ) {
@@ -129,6 +142,78 @@ fun TodayScreen(
                         style = dotBodyStyle(size = 11.sp, color = palette.inkSecondary)
                     )
                 }
+            }
+            if (showHostSwitcherDialog) {
+                val activeId = uiState.activeHostId ?: uiState.savedConnection?.stableHostId
+                AlertDialog(
+                    onDismissRequest = { showHostSwitcherDialog = false },
+                    containerColor = palette.card,
+                    title = {
+                        Text(
+                            text = "切换电脑工作台",
+                            style = dotEditorialTextStyle(size = 18.sp, color = palette.inkPrimary)
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "多台电脑同时在后台守候在线；点任意一台立即切换主视野，主力离线时自动接棒。",
+                                style = dotBodyStyle(size = 12.sp, color = palette.inkTertiary)
+                            )
+                            uiState.savedConnections.forEachIndexed { idx, conn ->
+                                val hid = conn.stableHostId
+                                val isActive = hid == activeId
+                                val live = uiState.hostStatuses[hid]
+                                val online = live?.reachable ?: (isActive && (uiState.routeKind == DotRouteKind.LAN || uiState.routeKind == DotRouteKind.REMOTE))
+                                val pendingCount = live?.pendingApprovalCount ?: 0
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isActive) palette.cardFront else palette.subtleFill)
+                                        .border(
+                                            BorderStroke(1.dp, if (isActive) palette.borderStrong else palette.hairline),
+                                            RoundedCornerShape(12.dp)
+                                        )
+                                        .clickable {
+                                            showHostSwitcherDialog = false
+                                            scope.launch { store.switchActiveHost(hid) }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    DotPulseIndicator(state = if (online) "done" else "quiet", size = 6.dp, palette = palette)
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = buildString {
+                                                append(conn.deviceName)
+                                                if (idx == 0) append(" · 主力")
+                                                if (isActive) append(" · 当前")
+                                            },
+                                            style = dotBodyStyle(size = 13.sp, color = palette.inkPrimary, weight = FontWeight.Medium)
+                                        )
+                                        Text(
+                                            text = if (online) (live?.routeKind?.label ?: "在线") else "离线或休眠",
+                                            style = dotBodyStyle(size = 11.sp, color = palette.inkTertiary)
+                                        )
+                                    }
+                                    if (pendingCount > 0) {
+                                        Text(
+                                            text = "$pendingCount 待准奏",
+                                            style = dotBodyStyle(size = 11.sp, color = palette.statusWait, weight = FontWeight.Medium)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showHostSwitcherDialog = false }) {
+                            Text("完成", style = dotBodyStyle(size = 13.sp, color = palette.inkPrimary, weight = FontWeight.SemiBold))
+                        }
+                    }
+                )
             }
             if (uiState.offlineOutboxCount > 0) {
                 Surface(shape = CircleShape, color = palette.statusWait.copy(alpha = 0.14f)) {
@@ -171,6 +256,37 @@ fun TodayScreen(
             emptyMainLine = snap.rhythmBanner.ifBlank { "今天清净，有要托付的随时叫我。" },
             palette = palette
         )
+
+        // Cross-Host Standby Approval Alert
+        uiState.standbyApprovalAlert?.let { standby ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(palette.cardFront)
+                    .border(BorderStroke(1.dp, palette.statusWait.copy(alpha = 0.35f)), RoundedCornerShape(12.dp))
+                    .clickable { scope.launch { store.switchActiveHost(standby.hostId) } }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                DotPulseIndicator(state = "wait", size = 6.5.dp, palette = palette)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "「${standby.deviceName}」有 ${standby.pendingApprovalCount} 条待准奏",
+                        style = dotBodyStyle(size = 12.5.sp, color = palette.inkPrimary, weight = FontWeight.Medium)
+                    )
+                    Text(
+                        text = "后台同时在线守候中 · 轻点一键切过去处理",
+                        style = dotBodyStyle(size = 11.sp, color = palette.inkTertiary)
+                    )
+                }
+                Text(
+                    text = "切换 ›",
+                    style = dotBodyStyle(size = 12.sp, color = palette.statusWait, weight = FontWeight.Medium)
+                )
+            }
+        }
 
         // Pending Desktop Approvals / Questions
         if (snap.pendingInputs.isNotEmpty()) {

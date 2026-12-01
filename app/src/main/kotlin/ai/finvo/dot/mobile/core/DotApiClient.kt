@@ -96,12 +96,20 @@ class DotApiClient(
         data class Remote(val url: String?) : DirectProbeEvent
     }
 
-    suspend fun probeHealth(
+    data class DotHealthDetails(
+        val ok: Boolean,
+        val deviceName: String?,
+        val pendingApprovalCount: Int,
+        val activeRunCount: Int,
+        val unreadProactiveCount: Int
+    )
+
+    suspend fun probeHealthDetails(
         baseUrl: String,
         timeoutMs: Long = 1600L,
         expectedFingerprint: String? = null
-    ): Boolean = withContext(Dispatchers.IO) {
-        val norm = DotPairingParser.normalizeBaseUrl(baseUrl) ?: return@withContext false
+    ): DotHealthDetails? = withContext(Dispatchers.IO) {
+        val norm = DotPairingParser.normalizeBaseUrl(baseUrl) ?: return@withContext null
         val timedClient = client.newBuilder()
             .connectTimeout(timeoutMs, TimeUnit.MILLISECONDS)
             .readTimeout(timeoutMs, TimeUnit.MILLISECONDS)
@@ -117,25 +125,117 @@ class DotApiClient(
             cont.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) cont.resume(false)
+                    if (cont.isActive) cont.resume(null)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    val okResult = response.use { resp ->
-                        if (resp.code != 200) return@use false
+                    val details = response.use { resp ->
+                        if (resp.code != 200) return@use null
                         val body = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                        val obj = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return@use false
+                        val obj = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull() ?: return@use null
                         val ok = (obj["ok"] as? JsonPrimitive)?.content == "true"
-                        if (!ok) return@use false
+                        if (!ok) return@use null
                         if (!expectedFingerprint.isNullOrEmpty()) {
                             val fp = (obj["fingerprint"] as? JsonPrimitive)?.content
-                            if (!fp.isNullOrEmpty() && fp != expectedFingerprint) return@use false
+                            if (!fp.isNullOrEmpty() && fp != expectedFingerprint) return@use null
                         }
-                        true
+                        DotHealthDetails(
+                            ok = true,
+                            deviceName = (obj["deviceName"] as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+                            pendingApprovalCount = (obj["pendingApprovalCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
+                            activeRunCount = (obj["activeRunCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0,
+                            unreadProactiveCount = (obj["unreadProactiveCount"] as? JsonPrimitive)?.content?.toIntOrNull() ?: 0
+                        )
                     }
-                    if (cont.isActive) cont.resume(okResult)
+                    if (cont.isActive) cont.resume(details)
                 }
             })
+        }
+    }
+
+    suspend fun probeHealth(
+        baseUrl: String,
+        timeoutMs: Long = 1600L,
+        expectedFingerprint: String? = null
+    ): Boolean = probeHealthDetails(baseUrl, timeoutMs, expectedFingerprint)?.ok == true
+
+    suspend fun probeHostLiveStatus(
+        connection: DotSavedConnection,
+        candidateLanUrls: List<String> = emptyList(),
+        preferRemoteFirst: Boolean = false
+    ): DotHostLiveStatus {
+        val hid = connection.stableHostId
+        val resolved = resolveReachableEndpoint(connection, candidateLanUrls, preferRemoteFirst)
+            ?: return DotHostLiveStatus(
+                hostId = hid,
+                deviceName = connection.deviceName,
+                reachable = false,
+                routeKind = DotRouteKind.OFFLINE_QUEUE,
+                activeBaseUrl = null,
+                lastCheckedAtEpochMs = System.currentTimeMillis()
+            )
+        val details = probeHealthDetails(resolved.baseUrl, timeoutMs = 1800L, expectedFingerprint = hid)
+        return DotHostLiveStatus(
+            hostId = hid,
+            deviceName = details?.deviceName ?: resolved.healedConnection.deviceName,
+            reachable = true,
+            routeKind = resolved.route,
+            activeBaseUrl = resolved.baseUrl,
+            pendingApprovalCount = details?.pendingApprovalCount ?: 0,
+            activeRunCount = details?.activeRunCount ?: 0,
+            unreadProactiveCount = details?.unreadProactiveCount ?: 0,
+            lastCheckedAtEpochMs = System.currentTimeMillis()
+        )
+    }
+
+    suspend fun fetchSuperProductivityStatus(
+        baseUrl: String,
+        token: String,
+        probe: Boolean = true
+    ): DotSuperProductivityStatus = withContext(Dispatchers.IO) {
+        val norm = DotPairingParser.normalizeBaseUrl(baseUrl) ?: throw DotApiException.InvalidEndpoint()
+        val req = Request.Builder()
+            .url("$norm/api/connectors/super-productivity?probe=${if (probe) "true" else "false"}")
+            .get()
+            .header("Authorization", "Bearer $token")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw DotApiException.Unauthorized()
+            if (resp.code >= 400) throw DotApiException.ServerError("HTTP ${resp.code}")
+            json.decodeFromString<DotSuperProductivityStatus>(raw)
+        }
+    }
+
+    suspend fun configureSuperProductivity(
+        baseUrl: String,
+        token: String,
+        spBaseUrl: String? = null,
+        spToken: String? = null,
+        enabled: Boolean? = true,
+        clear: Boolean = false
+    ): DotSuperProductivityStatus = withContext(Dispatchers.IO) {
+        val norm = DotPairingParser.normalizeBaseUrl(baseUrl) ?: throw DotApiException.InvalidEndpoint()
+        val payload = buildJsonObject {
+            put("clear", clear)
+            if (!spBaseUrl.isNullOrBlank()) put("baseUrl", spBaseUrl.trim())
+            if (spToken != null) put("token", spToken.trim())
+            if (enabled != null) put("enabled", enabled)
+        }
+        val req = Request.Builder()
+            .url("$norm/api/connectors/super-productivity")
+            .post(payload.toString().toRequestBody(jsonMediaType))
+            .header("Authorization", "Bearer $token")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (resp.code == 401) throw DotApiException.Unauthorized()
+            if (resp.code >= 400) {
+                val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull()
+                val msg = (obj?.get("error") as? JsonPrimitive)?.content ?: "HTTP ${resp.code}"
+                throw DotApiException.ServerError(msg)
+            }
+            json.decodeFromString<DotSuperProductivityStatus>(raw)
         }
     }
 

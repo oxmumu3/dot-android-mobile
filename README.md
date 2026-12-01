@@ -7,7 +7,7 @@
 
 **DSH Dot 原生安卓客户端（Kotlin + Jetpack Compose · Zero-GMS · AGPL-3.0 开源）。**
 
-把你电脑里的 **DeepSeek Harness / MCP Agent** 与手机系统能力安全连在一起：支持 **同 Wi-Fi / 5G 远程配对电脑工作台**（读写系统日历、搜通讯录、设闹钟/倒计时、拉高德/百度地图导航、多步组合卡、App 内 Sentinel 准奏审批、富媒体收件箱），也支持 **电脑离线时自动切入随身轻参谋模式**（挂载本机目录、端侧混合检索、零暴露个人服务凭据库、纸质扫描转宣纸 PDF）。
+把你电脑里的 **DeepSeek Harness / MCP Agent** 与手机系统能力安全连在一起：支持 **多台电脑工作台一键切换 + 后台同时在线守候 + 主力断线自动切备用机（如 7×24 Mac Mini）**、**Super Productivity 本机 REST API + SuperSync MCP 双向接入**、同 Wi-Fi / 5G 远程配对电脑工作台（读写系统日历、搜通讯录、设闹钟/倒计时、拉高德/百度地图导航、多步组合卡、App 内 Sentinel 准奏审批、富媒体收件箱），也支持 **电脑离线时自动切入随身轻参谋模式**（挂载本机目录、端侧混合检索、零暴露个人服务凭据库、纸质扫描转宣纸 PDF）。
 
 > **English Summary**: Official open-source (`AGPL-3.0`), Zero-GMS native Android client for **DSH Dot** and **[`dot-iphone-mcp`](https://github.com/oxmumu3/dot-iphone-mcp)**. Built with Kotlin & Jetpack Compose, zero central relay servers, zero telemetry, and full source transparency for every Android permission.
 

@@ -920,6 +920,87 @@ data class DotSavedConnection(
     val port: Int = 58471,
     val tailscaleUrl: String? = null,
     val tailscaleUrls: List<String>? = null
+) {
+    val stableHostId: String
+        get() {
+            val fp = DotRendezvousCrypto.computeTokenFingerprint(token)
+            return fp.ifBlank { deviceName }
+        }
+}
+
+@Serializable
+data class DotHostLiveStatus(
+    val hostId: String,
+    val deviceName: String,
+    val reachable: Boolean = false,
+    val routeKind: DotRouteKind = DotRouteKind.OFFLINE_QUEUE,
+    val activeBaseUrl: String? = null,
+    val pendingApprovalCount: Int = 0,
+    val activeRunCount: Int = 0,
+    val unreadProactiveCount: Int = 0,
+    val lastCheckedAtEpochMs: Long = 0L
+)
+
+@Serializable
+data class DotMultiHostStorePayload(
+    val connections: List<DotSavedConnection> = emptyList(),
+    val activeHostId: String? = null,
+    val autoFailoverEnabled: Boolean = true
+) {
+    val activeConnection: DotSavedConnection?
+        get() = activeHostId?.let { id -> connections.firstOrNull { it.stableHostId == id } }
+            ?: connections.firstOrNull()
+
+    fun upsert(connection: DotSavedConnection, makeActive: Boolean = true): DotMultiHostStorePayload {
+        val hid = connection.stableHostId
+        val next = connections.toMutableList()
+        val idx = next.indexOfFirst { it.stableHostId == hid }
+        if (idx >= 0) next[idx] = connection else next.add(connection)
+        return copy(
+            connections = next,
+            activeHostId = if (makeActive || activeHostId == null) hid else activeHostId
+        )
+    }
+
+    fun remove(hostId: String): DotMultiHostStorePayload {
+        val next = connections.filterNot { it.stableHostId == hostId }
+        val nextActive = if (activeHostId == hostId) next.firstOrNull()?.stableHostId else activeHostId
+        return copy(connections = next, activeHostId = nextActive)
+    }
+
+    fun setPrimary(hostId: String): DotMultiHostStorePayload {
+        val idx = connections.indexOfFirst { it.stableHostId == hostId }
+        if (idx <= 0) return this
+        val next = connections.toMutableList()
+        val target = next.removeAt(idx)
+        next.add(0, target)
+        return copy(connections = next)
+    }
+
+    fun failoverCandidates(excludingHostId: String): List<DotSavedConnection> =
+        connections.filter { it.stableHostId != excludingHostId }
+}
+
+@Serializable
+data class DotSuperProductivityPublicConfig(
+    val configured: Boolean = false,
+    val enabled: Boolean = false,
+    val baseUrl: String = "http://127.0.0.1:3876",
+    val hasToken: Boolean = false,
+    val tokenPreview: String? = null,
+    val updatedAt: String? = null
+)
+
+@Serializable
+data class DotSuperProductivityStatus(
+    val ok: Boolean = false,
+    val config: DotSuperProductivityPublicConfig? = null,
+    val reachable: Boolean = false,
+    val rendererReady: Boolean = false,
+    val authRequired: Boolean = false,
+    val todayCount: Int? = null,
+    val error: String? = null,
+    val probeError: String? = null
 )
 
 @Serializable
