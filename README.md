@@ -1,6 +1,7 @@
 # DSH Dot for Android
 
-[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
+[![GitHub stars](https://img.shields.io/github/stars/oxmumu3/dot-android-mobile?style=flat-square&color=eab308)](https://github.com/oxmumu3/dot-android-mobile/stargazers)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg?style=flat-square)](LICENSE)
 [![Platform: Android 9+](https://img.shields.io/badge/Android-9.0%2B%20(API%2028%2B)-3DDC84.svg)](app/build.gradle.kts)
 [![Zero-GMS](https://img.shields.io/badge/GMS-Zero%20Dependency-191917.svg)](SECURITY.md)
 [![CI](https://github.com/oxmumu3/dot-android-mobile/actions/workflows/ci.yml/badge.svg)](https://github.com/oxmumu3/dot-android-mobile/actions/workflows/ci.yml)
@@ -10,6 +11,19 @@
 把你电脑里的 **DeepSeek Harness / MCP Agent** 与手机系统能力安全连在一起：支持 **多台电脑工作台一键切换 + 后台同时在线守候 + 主力断线自动切备用机（如 7×24 Mac Mini）**、**Super Productivity 本机 REST API + SuperSync MCP 双向接入**、同 Wi-Fi / 5G 远程配对电脑工作台（读写系统日历、搜通讯录、设闹钟/倒计时、拉高德/百度地图导航、多步组合卡、App 内 Sentinel 准奏审批、富媒体收件箱），也支持 **电脑离线时自动切入随身轻参谋模式**（挂载本机目录、端侧混合检索、零暴露个人服务凭据库、纸质扫描转宣纸 PDF）。
 
 > **English Summary**: Official open-source (`AGPL-3.0`), Zero-GMS native Android client for **DSH Dot** and **[`dot-iphone-mcp`](https://github.com/oxmumu3/dot-iphone-mcp)**. Built with Kotlin & Jetpack Compose, zero central relay servers, zero telemetry, and full source transparency for every Android permission.
+
+
+<p align="center">
+  <img src=".github/images/feature-graphic.png" alt="DSH Dot Android" width="100%">
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="33%"><img src=".github/images/chat-drawer.png" alt="主参谋对话与准奏卡" width="100%"><br><sub>主参谋对话与准奏卡</sub></td>
+    <td align="center" width="33%"><img src=".github/images/memory-portrait.png" alt="4KB 随身记忆盒" width="100%"><br><sub>4KB 随身记忆盒与例行</sub></td>
+    <td align="center" width="33%"><img src=".github/images/connect-dark.png" alt="深夜书房与权限连接" width="100%"><br><sub>深夜书房与系统连接</sub></td>
+  </tr>
+</table>
 
 ---
 
@@ -90,6 +104,29 @@ cd dot-android-mobile
 
 ---
 
+---
+
+## 更新日志、问题反馈与支持
+
+- **更新日志与安装包**：查看 [GitHub Releases](https://github.com/oxmumu3/dot-android-mobile/releases)
+- **问题排查与功能建议**：欢迎附环境版本与最小复现到 [GitHub Issues](https://github.com/oxmumu3/dot-android-mobile/issues) 留言
+- **收藏关注**：如果这个项目帮到了你，欢迎点右上角 **Star** 收藏，方便后续追踪更新
+
+## oxmumu3 · DSH 生态开源矩阵
+
+| 项目 | 定位 | 核心能力 |
+| :--- | :--- | :--- |
+| **DSH Dot（桌面 + 手机桥）** | [`oxmumu3/dsh-project-companion`](https://github.com/oxmumu3/dsh-project-companion) | 私人参谋与项目助手：今天首屏、原生会话推进、微信/iOS/Android 全端同步 |
+| **发现好插件** | [`oxmumu3/dsh-plugin-finder`](https://github.com/oxmumu3/dsh-plugin-finder) | 按任务目标拼装 14,000+ 社区插件，缺口自动带避坑经验进创造模式补齐 |
+| **Dot 记忆总线** | [`oxmumu3/dot-memory`](https://github.com/oxmumu3/dot-memory) | 跨 6 端本机 Agent（Claude/Codex/Antigravity/DSH 等）共享 4KB 活体记忆与实体 Wiki |
+| **乐乐家庭助手** | [`oxmumu3/dsh-family-assistant`](https://github.com/oxmumu3/dsh-family-assistant) | 让爸妈在微信里各自拥有专属助手，统一工作台看顾提醒与每日简报 |
+| **AI 分身工作台** | [`oxmumu3/ai-twin-starter`](https://github.com/oxmumu3/ai-twin-starter) | 把本机项目与经验提炼成可控数字分身，支持网页扫码体验与敏感越权拦截 |
+| **顺带私教** | [`oxmumu3/dsh-incidental-learn`](https://github.com/oxmumu3/dsh-incidental-learn) | 平时干活不打断，只在关键决策点顺手沉淀可复盘的经验手账 |
+| **iPhone 系统能力 MCP** | [`oxmumu3/dot-iphone-mcp`](https://github.com/oxmumu3/dot-iphone-mcp) | 零中心服务器让电脑 AI Agent 直连 iPhone 日历/提醒/健康/捷径与灵动岛审批 |
+| **DSH 插件避坑经验库** | [`oxmumu3/dsh-plugin-lessons`](https://github.com/oxmumu3/dsh-plugin-lessons) | 公开可核对的 DeepSeek Harness 插件踩坑记录与最佳实践速查库 |
+| **DSH 生态精选与客观雷达** | [`oxmumu3/dsh-ecosystem-feed`](https://github.com/oxmumu3/dsh-ecosystem-feed) | 每日自动刷新的 DeepSeek Harness 生态快照与社区精选公共信源 |
+
+---
 ## 六、开源协议、品牌边界与贡献
 
 - **代码许可**：本仓库全部源码采用 **[GNU Affero General Public License v3.0 (`AGPL-3.0`)](LICENSE)** 开源。欢迎审计、学习、自编译和遵循 AGPL-3.0 条款的二次开发；任何公开分发或作为网络服务提供的修改版本均须遵循 AGPL-3.0 开源其完整衍生源码。
